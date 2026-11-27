@@ -77,14 +77,16 @@ lazy_static::lazy_static! {
     // (user config + OVERWRITE_SETTINGS layer on top), so these are starting values the user
     // can still change — not forced settings.
     pub static ref DEFAULT_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(HashMap::from([
-        // Allow a fixed password alongside the one-time one, so a technician can set a permanent
-        // password on a client machine once and reconnect later unattended.
-        ("verification-method".to_owned(), "use-both-passwords".to_owned()),
         // Direct LAN connections instead of always relaying through remote.mikzfix.tech.
         ("enable-lan-discovery".to_owned(), "Y".to_owned()),
         ("direct-server".to_owned(), "Y".to_owned()),
     ]));
-    pub static ref OVERWRITE_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
+    // mikzfix: forced on top of the user config (a settings reset cannot lose it).
+    // The one-time PIN stays visible and the per-device permanent password (MikzFix access,
+    // opt-in) is accepted at the same time. `approve-mode` stays empty = password or click.
+    pub static ref OVERWRITE_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(HashMap::from([
+        ("verification-method".to_owned(), "use-both-passwords".to_owned()),
+    ]));
     pub static ref DEFAULT_DISPLAY_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
     pub static ref OVERWRITE_DISPLAY_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
     pub static ref DEFAULT_LOCAL_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
@@ -137,6 +139,11 @@ const CHARS: &[char] = &[
 
 pub const RENDEZVOUS_SERVERS: &[&str] = &["remote.mikzfix.tech"];
 pub const RS_PUB_KEY: &str = "tCdS9vjuW6Tpt3mpoXtQOgXXID3lDewA6pKmmYWpOzE=";
+/// mikzfix: X25519 public key of the `mikzfix-enroll` service (sealed box recipient for h1).
+/// Not a secret. Rotating the server key requires a new client build.
+pub const MIKZFIX_ENROLL_PK: &str = "Wn9Q4hcgiDx/C72tj8xQw89BmnwxGru67r7tNtdcnEY=";
+/// mikzfix: base URL of the enrolment service (protocol v1).
+pub const MIKZFIX_ENROLL_URL: &str = "https://rdapi.mikzfix.tech/mikzfix/v1";
 
 pub const RENDEZVOUS_PORT: i32 = 21116;
 pub const RELAY_PORT: i32 = 21117;
@@ -1453,6 +1460,17 @@ impl Config {
             return String::new();
         }
         Self::get_salt()
+    }
+
+    /// mikzfix: h1 = SHA256(permanent password + salt) of the LOCAL permanent password, as kept
+    /// in storage. Returns `None` when there is no local permanent password usable for auth.
+    /// This is exactly the value the personal address book `hash` field needs (base64 of it).
+    pub fn get_local_permanent_password_h1() -> Option<[u8; 32]> {
+        let (storage, salt) = Self::get_local_permanent_password_storage_and_salt();
+        if !local_permanent_password_storage_is_usable_for_auth(&storage, &salt) {
+            return None;
+        }
+        decode_permanent_password_h1_from_storage(&storage)
     }
 
     pub fn has_local_permanent_password() -> bool {
@@ -3013,6 +3031,16 @@ pub mod keys {
     pub const OPTION_ENABLE_FLUTTER_HTTP_ON_RUST: &str = "enable-flutter-http-on-rust";
     pub const OPTION_ALLOW_ASK_FOR_NOTE: &str = "allow-ask-for-note";
 
+    // mikzfix: unattended access (enrolment protocol v1), kept in the service Config.
+    /// `""` never asked, `"Y"` allowed, `"N"` not now / turned off.
+    pub const OPTION_MIKZFIX_UNATTENDED: &str = "mikzfix-unattended";
+    /// fp of the last successful enrol.
+    pub const OPTION_MIKZFIX_ENROLL_FP: &str = "mikzfix-enroll-fp";
+    /// Unix seconds of the last failure, or `""`.
+    pub const OPTION_MIKZFIX_ENROLL_LAST_FAIL: &str = "mikzfix-enroll-last-fail";
+    /// `"Y"` when a revoke still has to reach the server.
+    pub const OPTION_MIKZFIX_REVOKE_PENDING: &str = "mikzfix-revoke-pending";
+
     // built-in options
     pub const OPTION_DISPLAY_NAME: &str = "display-name";
     pub const OPTION_AVATAR: &str = "avatar";
@@ -3387,6 +3415,20 @@ mod tests {
         let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap();
         let _state_guard = ConfigStateTestGuard::new(config, hard_settings);
         test()
+    }
+
+    #[test]
+    fn test_mikzfix_h1_survives_storage_roundtrip() {
+        // mikzfix enrol depends on reading h1 back from the encrypted local storage.
+        let salt = "abcdefghijklmnopqrstuvwxyz012345";
+        let h1 = compute_permanent_password_h1("TestPassword-123", salt);
+        let storage = encode_permanent_password_encrypted_storage_from_h1(&h1).unwrap();
+        assert!(local_permanent_password_storage_is_usable_for_auth(&storage, salt));
+        assert_eq!(decode_permanent_password_h1_from_storage(&storage), Some(h1));
+        assert_eq!(
+            OVERWRITE_SETTINGS.read().unwrap().get("verification-method").map(|s| s.as_str()),
+            Some("use-both-passwords")
+        );
     }
 
     #[test]
