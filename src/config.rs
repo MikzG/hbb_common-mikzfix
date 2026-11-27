@@ -808,22 +808,30 @@ impl Config {
     pub fn path<P: AsRef<Path>>(p: P) -> PathBuf {
         // mikzfix: unit tests must never touch the real app config (on 2026-11-27 they wrote a
         // test rendezvous server and ID into ~/Library/Preferences/com.carriez.MikzFix-Remote
-        // and the installed app kept "Connecting" to 127.0.0.1). Under `cargo test` every
-        // config file lives in a per-process temp dir that the tests themselves create.
-        #[cfg(test)]
+        // and the installed app kept "Connecting" to a local test server). Under `cargo test`
+        // every config file lives in a per-process temp dir that the tests themselves create.
+        // `test-isolated-config` does the same for the tests of the crates that depend on this
+        // one (the root package turns it on in its dev-dependencies only).
+        #[cfg(any(test, feature = "test-isolated-config"))]
         {
             let mut path = std::env::temp_dir()
                 .join(format!("mikzfix-remote-hbb-test-{}", std::process::id()));
             path.push(p);
             return path;
         }
-        #[cfg(all(not(test), any(target_os = "android", target_os = "ios")))]
+        #[cfg(all(
+            not(any(test, feature = "test-isolated-config")),
+            any(target_os = "android", target_os = "ios")
+        ))]
         {
             let mut path: PathBuf = APP_DIR.read().unwrap().clone().into();
             path.push(p);
             return path;
         }
-        #[cfg(all(not(test), not(any(target_os = "android", target_os = "ios"))))]
+        #[cfg(all(
+            not(any(test, feature = "test-isolated-config")),
+            not(any(target_os = "android", target_os = "ios"))
+        ))]
         {
             #[cfg(not(target_os = "macos"))]
             let org = "".to_owned();

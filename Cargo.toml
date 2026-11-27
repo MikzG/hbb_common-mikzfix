@@ -8,6 +8,8 @@ edition = "2018"
 
 [features]
 default = []
+# mikzfix: config files in a temp dir; for the dev-dependencies of the root package only.
+test-isolated-config = []
 webrtc = ["dep:webrtc"]
 
 [dependencies]
