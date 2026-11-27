@@ -806,13 +806,24 @@ impl Config {
     }
 
     pub fn path<P: AsRef<Path>>(p: P) -> PathBuf {
-        #[cfg(any(target_os = "android", target_os = "ios"))]
+        // mikzfix: unit tests must never touch the real app config (on 2026-11-27 they wrote a
+        // test rendezvous server and ID into ~/Library/Preferences/com.carriez.MikzFix-Remote
+        // and the installed app kept "Connecting" to 127.0.0.1). Under `cargo test` every
+        // config file lives in a per-process temp dir that the tests themselves create.
+        #[cfg(test)]
+        {
+            let mut path = std::env::temp_dir()
+                .join(format!("mikzfix-remote-hbb-test-{}", std::process::id()));
+            path.push(p);
+            return path;
+        }
+        #[cfg(all(not(test), any(target_os = "android", target_os = "ios")))]
         {
             let mut path: PathBuf = APP_DIR.read().unwrap().clone().into();
             path.push(p);
             return path;
         }
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        #[cfg(all(not(test), not(any(target_os = "android", target_os = "ios"))))]
         {
             #[cfg(not(target_os = "macos"))]
             let org = "".to_owned();
